@@ -1,9 +1,9 @@
 #include "SamplingController.h"
 
-SamplingController::SamplingController(int chId, int rPin, int lPin, uint32_t defaultDur) 
-    : id(chId), relayPin(rPin), ledPin(lPin), expectedDuration(defaultDur), 
+SamplingController::SamplingController(int chId, int pinIn1, int pinIn2, int lPin, uint32_t defaultDur) 
+    : id(chId), in1Pin(pinIn1), in2Pin(pinIn2), ledPin(lPin), expectedDuration(defaultDur), 
       pumpWorkTime(DEFAULT_PUMP_WORK_SEC), safetyFactor(DEFAULT_SAFETY_FACTOR),
-      currentStage(1), active(false), isDetected(false), lastPumpState(false),
+      currentStage(1), active(false), isDetected(false), lastPumpDir(PUMP_STOP),
       onCount(0), stageStartTime(millis() / 1000), restTime(0),
       stageStartMs(millis()), isDryTracking(false), dryStartMs(0) {
     calculateStages();
@@ -15,7 +15,7 @@ void SamplingController::updateParameters(uint32_t newDur, uint32_t newPumpTime)
     calculateStages();
 }
 
-bool SamplingController::update(bool detected) {
+PumpDirection SamplingController::update(bool detected) {
     isDetected = detected;
     uint32_t nowMs = millis();
     uint32_t elapsed = (nowMs - stageStartMs) / 1000UL;
@@ -102,16 +102,23 @@ bool SamplingController::update(bool detected) {
         }
     }
 
-    // 确认水泵开启状态 (Stage 3, 5, 7, 9 开启)
-    bool needsPump = (currentStage == 3 || currentStage == 5 || currentStage == 7 || currentStage == 9);
-    
-    // 状态更新守卫
-    if (needsPump != lastPumpState) {
-        lastPumpState = needsPump;
-        if (needsPump) onCount++;
+    // 确认水泵运行方向：Stage 3, 5, 7 正转采样，Stage 9 反转排空
+    PumpDirection dir = PUMP_STOP;
+    if (currentStage == 3 || currentStage == 5 || currentStage == 7) {
+        dir = PUMP_FORWARD;
+    } else if (currentStage == 9) {
+        dir = PUMP_REVERSE;
     }
 
-    return needsPump;
+    // 状态更新守卫
+    if (dir != lastPumpDir) {
+        if (dir != PUMP_STOP && lastPumpDir == PUMP_STOP) {
+            onCount++;
+        }
+        lastPumpDir = dir;
+    }
+
+    return dir;
 }
 
 void SamplingController::transitionTo(int targetStage, uint32_t nowMs) {

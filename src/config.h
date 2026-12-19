@@ -23,14 +23,20 @@
 // 5V 加热母线电压监测（ADC1_CH6，20k / 10k 分压比 = 1/3）
 #define PIN_5V_MON          34
 
-// -------- 3路继电器/水泵 GPIO 引脚配置 --------
-#define RELAY_PIN_CH0       19
-#define RELAY_PIN_CH1       21
-#define RELAY_PIN_CH2       22
+// -------- 3路直流蠕动泵 DRV8871 H桥驱动 GPIO 引脚配置 --------
+// 每路占用 IN1 / IN2 两根信号线：正转(H/L)、反转排空(L/H)、停止滑行(L/L)
+#define MOTOR_IN1_CH0       19
+#define MOTOR_IN2_CH0       21
+#define MOTOR_IN1_CH1       22
+#define MOTOR_IN2_CH1       32
+#define MOTOR_IN1_CH2       33
+#define MOTOR_IN2_CH2       4
 
-// 继电器高低电平控制逻辑反转定义 (LOW 为通电开启，HIGH 为断电关闭)
-#define RELAY_ON            LOW
-#define RELAY_OFF           HIGH
+enum PumpDirection : uint8_t {
+    PUMP_STOP    = 0, // 停止 (IN1=LOW, IN2=LOW)
+    PUMP_FORWARD = 1, // 正转采样 (IN1=HIGH, IN2=LOW)
+    PUMP_REVERSE = 2  // 反转排空 (IN1=LOW, IN2=HIGH)
+};
 
 // -------- 两片 74HC595 级联扩展指示灯引脚（16 路输出） --------
 #define SR_DATA_PIN         13  // DS (Serial Data Input)
@@ -45,7 +51,7 @@
 #define SR_BIT_STAGE_BASE   0
 #define SR_BIT_CH_BASE      10
 #define SR_BIT_LED_STAT     13
-#define SR_LED_STAT_ACTIVE_LOW 1
+#define SR_LED_STAT_ACTIVE_LOW 0
 
 // ESP32 开发板板载 LED（GPIO2，高电平点亮：未连网灭，WiFi 慢闪 2s，MQTT 快闪 1s）
 #define PIN_LED_ONBOARD     2

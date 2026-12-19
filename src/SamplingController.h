@@ -11,7 +11,8 @@
 class SamplingController {
 public:
     int id;                      // 通道唯一 ID (例如 1, 2, 3，映射到 App 指示灯)
-    int relayPin;                // 水泵继电器物理 GPIO 引脚
+    int in1Pin;                  // DRV8871 IN1 GPIO 引脚
+    int in2Pin;                  // DRV8871 IN2 GPIO 引脚
     int ledPin;                  // 传感器/通道状态指示灯物理 GPIO 引脚
     uint32_t expectedDuration;   // 采样周期预期总时长（秒）
     uint32_t pumpWorkTime;       // 单次抽水/水泵开启时长（秒）
@@ -21,7 +22,7 @@ public:
     int currentStage;            // 当前所处的 10 步状态机阶段 (Stage 1 ~ 10)
     bool active;                 // 采样流程是否处于执行中 (Stage 2~9 为 true，Stage 1和10 空闲/结束为 false)
     bool isDetected;             // 当前传感器是否检测到有水
-    bool lastPumpState;          // 上一次水泵开启状态（用于防抖判定及计数）
+    PumpDirection lastPumpDir;   // 上一次水泵运行方向 (停止/正转/反转)
     uint32_t onCount;            // 开机以来水泵累计开启次数
     uint32_t stageStartTime;     // 记录当前阶段开始的时间戳（秒，供 MQTT 上报）
 
@@ -32,7 +33,7 @@ public:
      * @param lPin 指示灯控制 GPIO 引脚
      * @param defaultDur 默认的采样预期总时长（秒）
      */
-    SamplingController(int chId, int rPin, int lPin, uint32_t defaultDur);
+    SamplingController(int chId, int pinIn1, int pinIn2, int lPin, uint32_t defaultDur);
 
     /**
      * @brief 更新该通道的配置参数并重算休眠周期
@@ -42,9 +43,9 @@ public:
     /**
      * @brief 核心状态机更新函数（10步采样算法骨架）
      * @param detected 传感器滤波后自适应判定结果
-     * @return bool 是否需要运行水泵
+     * @return PumpDirection 水泵运行方向 (停止 / Stage 3,5,7 正转 / Stage 9 反转排空)
      */
-    bool update(bool detected);
+    PumpDirection update(bool detected);
 
     uint32_t getRestTime() const { return restTime; }
     uint32_t getDryElapsedSec(uint32_t nowMs) const;

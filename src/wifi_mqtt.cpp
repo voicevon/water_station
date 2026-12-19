@@ -288,9 +288,9 @@ void wifi_mqtt_init() {
 void wifi_mqtt_loop(unsigned long current_time) {
     if (s_pending_restart.load()) {
         app_all_heaters_off();
-        digitalWrite(RELAY_PIN_CH0, RELAY_OFF);
-        digitalWrite(RELAY_PIN_CH1, RELAY_OFF);
-        digitalWrite(RELAY_PIN_CH2, RELAY_OFF);
+        digitalWrite(MOTOR_IN1_CH0, LOW); digitalWrite(MOTOR_IN2_CH0, LOW);
+        digitalWrite(MOTOR_IN1_CH1, LOW); digitalWrite(MOTOR_IN2_CH1, LOW);
+        digitalWrite(MOTOR_IN1_CH2, LOW); digitalWrite(MOTOR_IN2_CH2, LOW);
         delay(300);
         ESP.restart();
     }

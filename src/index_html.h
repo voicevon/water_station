@@ -110,13 +110,16 @@ async function poll(){
     let rh='';
     for(let i=0;i<3;i++){
       const rel = d.relays[i], ch = d.channels[i];
+      const pTxt = rel.pump_dir===1?'正转运行 FWD':(rel.pump_dir===2?'反转排空 REV':'停止 OFF');
       rh += `<div class="card"><h2>通道 ${i+1} <span>Stage ${rel.stage}/10</span></h2>
         <div class="row"><span>液位状态</span><b>${ST_NAMES[ch.state]||'--'} (${ch.heating?'加热中':'冷却/待机'})</b></div>
         <div class="row"><span>实时温度 / 冷却比</span><b>${ch.t_now.toFixed(2)}℃ / ${(ch.cool_ratio*100).toFixed(1)}%</b></div>
-        <div class="row"><span>水泵输出</span><b>${rel.pump_on?'运行中 ON':'停止 OFF'} (累计 ${rel.on_count} 次)</b></div>
+        <div class="row"><span>泵状态 (DRV8871)</span><b>${pTxt} (累计 ${rel.on_count} 次)</b></div>
         <div class="row"><span>手动测试</span><b>${rel.manual_test?('剩余 '+rel.test_remain_sec+'s'):'未开启'}</b></div>
         <div class="actions">
-          <button class="btn ${rel.manual_test?'btn-err':'btn-warn'}" onclick="pumpTest(${i},${!rel.manual_test})">${rel.manual_test?'停止测试':'手动测试 15s'}</button>
+          ${rel.manual_test
+            ? `<button class="btn btn-err" onclick="pumpTest(${i},0)">停止测试</button>`
+            : `<button class="btn btn-warn" onclick="pumpTest(${i},1)">正转测试 15s</button><button class="btn btn-sec" onclick="pumpTest(${i},2)">反转测试 15s</button>`}
         </div></div>`;
     }
     document.getElementById('relay-cards').innerHTML = rh;
@@ -140,7 +143,7 @@ async function poll(){
     }
   }catch(e){}
 }
-async function pumpTest(ch,en){ await fetch('/api/pump_test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ch,enable:en})}); poll(); }
+async function pumpTest(ch,dir){ await fetch('/api/pump_test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ch,dir})}); poll(); }
 async function calAll(action){ await fetch('/api/calibrate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,ch:-1})}); }
 async function calCh(ch,action){ await fetch('/api/calibrate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,ch})}); }
 async function saveThermal(ch){

@@ -1,0 +1,15 @@
+{
+  "board": {
+    "3dviewports": [],
+    "design_settings": {}
+  },
+  "meta": {
+    "filename": "led_board_pcb.kicad_pro",
+    "version": 1
+  },
+  "schematic": {
+    "meta": {
+      "version": 1
+    }
+  }
+}

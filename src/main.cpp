@@ -23,10 +23,23 @@ static ThermalChannel s_channels[SENSOR_COUNT] = {
 };
 
 static SamplingController s_relays[SENSOR_COUNT] = {
-    SamplingController(1, RELAY_PIN_CH0, -1, DEFAULT_EXPECTED_DUR_CH0),
-    SamplingController(2, RELAY_PIN_CH1, -1, DEFAULT_EXPECTED_DUR_CH1),
-    SamplingController(3, RELAY_PIN_CH2, -1, DEFAULT_EXPECTED_DUR_CH2)
+    SamplingController(1, MOTOR_IN1_CH0, MOTOR_IN2_CH0, -1, DEFAULT_EXPECTED_DUR_CH0),
+    SamplingController(2, MOTOR_IN1_CH1, MOTOR_IN2_CH1, -1, DEFAULT_EXPECTED_DUR_CH1),
+    SamplingController(3, MOTOR_IN1_CH2, MOTOR_IN2_CH2, -1, DEFAULT_EXPECTED_DUR_CH2)
 };
+
+static inline void drive_motor_hbridge(int in1Pin, int in2Pin, PumpDirection dir) {
+    if (dir == PUMP_FORWARD) {
+        digitalWrite(in1Pin, HIGH);
+        digitalWrite(in2Pin, LOW);
+    } else if (dir == PUMP_REVERSE) {
+        digitalWrite(in1Pin, LOW);
+        digitalWrite(in2Pin, HIGH);
+    } else {
+        digitalWrite(in1Pin, LOW);
+        digitalWrite(in2Pin, LOW);
+    }
+}
 
 static const char* STAGE_REMARKS[10] = {
     "空闲等待",
@@ -205,7 +218,8 @@ static void publishSystemStatus(uint32_t nowMs, bool force) {
         chObj["active"]           = s_relays[i].active;
         chObj["stage"]            = stg;
         chObj["remark"]           = remark;
-        chObj["pump_on"]          = s_relays[i].lastPumpState;
+        chObj["pump_on"]          = (s_relays[i].lastPumpDir != PUMP_STOP);
+        chObj["pump_dir"]         = (uint8_t)s_relays[i].lastPumpDir;
         chObj["on_count"]         = s_relays[i].onCount;
         chObj["detected"]         = s_relays[i].isDetected;
         chObj["expected_dur_sec"] = s_relays[i].expectedDuration;
@@ -429,8 +443,10 @@ void setup() {
     pinMode(THERMAL_HEAT_3_PIN, OUTPUT); digitalWrite(THERMAL_HEAT_3_PIN, LOW);
 
     for (int i = 0; i < SENSOR_COUNT; i++) {
-        digitalWrite(s_relays[i].relayPin, RELAY_OFF);
-        pinMode(s_relays[i].relayPin, OUTPUT);
+        digitalWrite(s_relays[i].in1Pin, LOW);
+        digitalWrite(s_relays[i].in2Pin, LOW);
+        pinMode(s_relays[i].in1Pin, OUTPUT);
+        pinMode(s_relays[i].in2Pin, OUTPUT);
     }
 
     led_expander_init();
@@ -446,7 +462,8 @@ void setup() {
     Serial.println("water_station: Single-CPU Thermal Sensor + Relay + BLE/MQTT");
     Serial.printf("DQ Pins:    %d, %d, %d\n", THERMAL_DQ_1_PIN, THERMAL_DQ_2_PIN, THERMAL_DQ_3_PIN);
     Serial.printf("HEAT Pins:  %d, %d, %d\n", THERMAL_HEAT_1_PIN, THERMAL_HEAT_2_PIN, THERMAL_HEAT_3_PIN);
-    Serial.printf("RELAY Pins: %d, %d, %d\n", RELAY_PIN_CH0, RELAY_PIN_CH1, RELAY_PIN_CH2);
+    Serial.printf("MOTOR Pins: CH1(%d,%d), CH2(%d,%d), CH3(%d,%d)\n",
+                  MOTOR_IN1_CH0, MOTOR_IN2_CH0, MOTOR_IN1_CH1, MOTOR_IN2_CH1, MOTOR_IN1_CH2, MOTOR_IN2_CH2);
     Serial.printf("74HC595:    DATA=%d, CLK=%d, LATCH=%d\n", SR_DATA_PIN, SR_CLK_PIN, SR_LATCH_PIN);
     Serial.println("====================================================");
 
@@ -507,29 +524,30 @@ void loop() {
     web_config_loop();
     wifi_mqtt_loop(now);
 
-    // 3. 本地直连数据流：ThermalChannel -> SamplingController -> 继电器输出
+    // 3. 本地直连数据流：ThermalChannel -> SamplingController -> DRV8871 H桥输出
     bool sensorStates[SENSOR_COUNT];
-    bool autoPumps[SENSOR_COUNT];
-    bool manualTestActive[SENSOR_COUNT];
+    PumpDirection autoPumpDir[SENSOR_COUNT];
+    PumpDirection manualTestDir[SENSOR_COUNT];
     uint32_t manualTestRemainSec[SENSOR_COUNT];
-    bool physicalPumpStates[SENSOR_COUNT];
-    static bool lastAutoPumpStates[SENSOR_COUNT] = { false, false, false };
+    PumpDirection physicalPumpDir[SENSOR_COUNT];
+    static PumpDirection lastAutoPumpDir[SENSOR_COUNT] = { PUMP_STOP, PUMP_STOP, PUMP_STOP };
 
     for (int i = 0; i < SENSOR_COUNT; i++) {
         sensorStates[i] = s_channels[i].isDetected();
-        autoPumps[i]    = s_relays[i].update(sensorStates[i]);
+        autoPumpDir[i]  = s_relays[i].update(sensorStates[i]);
 
-        if (autoPumps[i] != lastAutoPumpStates[i]) {
-            lastAutoPumpStates[i] = autoPumps[i];
-            if (autoPumps[i]) {
-                Serial.printf("[MAIN] Pump %d started, publishing photo take trigger.\n", i);
+        if (autoPumpDir[i] != lastAutoPumpDir[i]) {
+            bool wasStopped = (lastAutoPumpDir[i] == PUMP_STOP);
+            lastAutoPumpDir[i] = autoPumpDir[i];
+            if (wasStopped && autoPumpDir[i] != PUMP_STOP) {
+                Serial.printf("[MAIN] Pump %d started (dir=%u), publishing photo take trigger.\n", i, (unsigned)autoPumpDir[i]);
                 mqtt_publish_photo_take(get_station_name(), s_relays[i].id);
             }
         }
 
-        manualTestActive[i]   = web_config_poll_manual_test(i, now, &manualTestRemainSec[i]);
-        physicalPumpStates[i] = autoPumps[i] || manualTestActive[i];
-        digitalWrite(s_relays[i].relayPin, physicalPumpStates[i] ? RELAY_ON : RELAY_OFF);
+        manualTestDir[i]   = web_config_poll_manual_test(i, now, &manualTestRemainSec[i]);
+        physicalPumpDir[i] = (manualTestDir[i] != PUMP_STOP) ? manualTestDir[i] : autoPumpDir[i];
+        drive_motor_hbridge(s_relays[i].in1Pin, s_relays[i].in2Pin, physicalPumpDir[i]);
         led_expander_set_channel(i, s_relays[i].isDetected);
     }
 
@@ -663,10 +681,10 @@ void loop() {
             i,
             s_relays[i].active,
             s_relays[i].currentStage,
-            physicalPumpStates[i],
+            (uint8_t)physicalPumpDir[i],
             s_relays[i].onCount,
             sensorStates[i],
-            manualTestActive[i],
+            manualTestDir[i] != PUMP_STOP,
             manualTestRemainSec[i]
         );
     }

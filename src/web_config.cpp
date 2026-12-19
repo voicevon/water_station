@@ -15,7 +15,7 @@ static DNSServer s_dnsServer;
 struct RelayCache {
     bool     active          = false;
     int      stage           = 1;
-    bool     pump_on         = false;
+    uint8_t  pump_dir        = PUMP_STOP;
     uint32_t on_count        = 0;
     bool     detected        = false;
     bool     manual_test     = false;
@@ -27,8 +27,8 @@ static RelayCache      s_relayCache[SENSOR_COUNT];
 static float           s_busV5   = 5.0f;
 static bool            s_busV5Ok = true;
 
-static bool     s_manualTestActive[SENSOR_COUNT]  = { false, false, false };
-static uint32_t s_manualTestStartMs[SENSOR_COUNT] = { 0, 0, 0 };
+static PumpDirection s_manualTestDir[SENSOR_COUNT]     = { PUMP_STOP, PUMP_STOP, PUMP_STOP };
+static uint32_t      s_manualTestStartMs[SENSOR_COUNT] = { 0, 0, 0 };
 
 static ParamUpdateCallback s_paramCb = nullptr;
 static bool     s_pendingRestart     = false;
@@ -49,38 +49,38 @@ void web_config_update_sensor(int idx, const SensorDataCache& data) {
     }
 }
 
-void web_config_update_relay(int idx, bool active, int stage, bool pump_on, uint32_t on_count,
+void web_config_update_relay(int idx, bool active, int stage, uint8_t pump_dir, uint32_t on_count,
                              bool detected, bool manual_test, uint32_t test_remain_sec) {
     if (idx < 0 || idx >= SENSOR_COUNT) return;
     s_relayCache[idx].active          = active;
     s_relayCache[idx].stage           = stage;
-    s_relayCache[idx].pump_on         = pump_on;
+    s_relayCache[idx].pump_dir        = pump_dir;
     s_relayCache[idx].on_count        = on_count;
     s_relayCache[idx].detected        = detected;
     s_relayCache[idx].manual_test     = manual_test;
     s_relayCache[idx].test_remain_sec = test_remain_sec;
 }
 
-bool web_config_poll_manual_test(int idx, uint32_t nowMs, uint32_t* remainSecOut) {
+PumpDirection web_config_poll_manual_test(int idx, uint32_t nowMs, uint32_t* remainSecOut) {
     if (idx < 0 || idx >= SENSOR_COUNT) {
         if (remainSecOut) *remainSecOut = 0;
-        return false;
+        return PUMP_STOP;
     }
-    if (!s_manualTestActive[idx]) {
+    if (s_manualTestDir[idx] == PUMP_STOP) {
         if (remainSecOut) *remainSecOut = 0;
-        return false;
+        return PUMP_STOP;
     }
     uint32_t elapsed = nowMs - s_manualTestStartMs[idx];
     if (elapsed >= MANUAL_PUMP_TEST_MS) {
-        s_manualTestActive[idx] = false;
+        s_manualTestDir[idx] = PUMP_STOP;
         if (remainSecOut) *remainSecOut = 0;
-        return false;
+        return PUMP_STOP;
     }
     if (remainSecOut) {
         uint32_t remainMs = MANUAL_PUMP_TEST_MS - elapsed;
         *remainSecOut = (remainMs + 999UL) / 1000UL;
     }
-    return true;
+    return s_manualTestDir[idx];
 }
 
 static void handle_get_data() {
@@ -102,7 +102,8 @@ static void handle_get_data() {
         r["id"]              = i + 1;
         r["active"]          = s_relayCache[i].active;
         r["stage"]           = s_relayCache[i].stage;
-        r["pump_on"]         = s_relayCache[i].pump_on;
+        r["pump_dir"]        = s_relayCache[i].pump_dir;
+        r["pump_on"]         = (s_relayCache[i].pump_dir != PUMP_STOP);
         r["on_count"]        = s_relayCache[i].on_count;
         r["detected"]        = s_relayCache[i].detected;
         r["manual_test"]     = s_relayCache[i].manual_test;
@@ -259,13 +260,13 @@ static void handle_post_pump_test() {
         return;
     }
     int ch = doc["ch"] | -1;
-    bool enable = doc["enable"] | false;
-    if (ch < 0 || ch >= SENSOR_COUNT) {
-        s_server.send(400, "application/json", "{\"error\":\"invalid ch\"}");
+    uint8_t dir = doc["dir"] | (doc["enable"] ? (uint8_t)PUMP_FORWARD : (uint8_t)PUMP_STOP);
+    if (ch < 0 || ch >= SENSOR_COUNT || dir > PUMP_REVERSE) {
+        s_server.send(400, "application/json", "{\"error\":\"invalid ch or dir\"}");
         return;
     }
-    s_manualTestActive[ch] = enable;
-    if (enable) {
+    s_manualTestDir[ch] = (PumpDirection)dir;
+    if (s_manualTestDir[ch] != PUMP_STOP) {
         s_manualTestStartMs[ch] = millis();
     }
     s_server.send(200, "application/json", "{\"status\":\"ok\"}");
@@ -358,9 +359,9 @@ void web_config_loop() {
 
     if (s_pendingRestart && (int32_t)(millis() - s_restartAtMs) >= 0) {
         app_all_heaters_off();
-        digitalWrite(RELAY_PIN_CH0, RELAY_OFF);
-        digitalWrite(RELAY_PIN_CH1, RELAY_OFF);
-        digitalWrite(RELAY_PIN_CH2, RELAY_OFF);
+        digitalWrite(MOTOR_IN1_CH0, LOW); digitalWrite(MOTOR_IN2_CH0, LOW);
+        digitalWrite(MOTOR_IN1_CH1, LOW); digitalWrite(MOTOR_IN2_CH1, LOW);
+        digitalWrite(MOTOR_IN1_CH2, LOW); digitalWrite(MOTOR_IN2_CH2, LOW);
         delay(200);
         ESP.restart();
     }
